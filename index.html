@@ -1,0 +1,1405 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>拋硬幣遍歷性悖論模擬器：時間平均 vs. 系綜平均</title>
+  <!-- 載入 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 Chart.js 4.4.1 -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- 載入 Google Fonts：繁體中文思源黑體與等寬數字字體 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans TC"', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* 全域字體與高對比投影最佳化設定 */
+    body {
+      background-color: #f8fafc;
+      color: #0f172a;
+      font-family: 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+    }
+
+    /* 確保動態跳動的數字寬度固定，避免課堂投影時畫面抖動 */
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+      font-family: 'JetBrains Mono', 'Noto Sans TC', monospace;
+    }
+
+    /* 自訂滑桿樣式 */
+    input[type="range"] {
+      accent-color: #2563eb;
+      cursor: pointer;
+    }
+
+    /* 硬幣翻轉微動畫 */
+    @keyframes coinPop {
+      0% { transform: scale(0.85) rotateY(90deg); opacity: 0.4; }
+      60% { transform: scale(1.06) rotateY(0deg); opacity: 1; }
+      100% { transform: scale(1) rotateY(0deg); opacity: 1; }
+    }
+    .animate-coin {
+      animation: coinPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-blue-100 selection:text-blue-900">
+
+  <!-- 主容器：寬度自適應，兼顧教室大螢幕投影與筆電/平板操作 -->
+  <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-6">
+
+    <!-- 1. 頂部標題與核心問題提示區 -->
+    <header class="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div class="space-y-2">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-xs sm:text-sm font-bold tracking-wide">
+            <span>🎓 大學通識課：物理與金融分析</span>
+            <span class="text-blue-300">|</span>
+            <span>統計物理與隨機過程實驗室</span>
+          </div>
+          <h1 class="text-2xl sm:text-3xl lg:text-4xl font-black text-slate-900 tracking-tight leading-tight">
+            拋硬幣遍歷性悖論模擬器：<span class="text-blue-600">時間平均</span> vs. <span class="text-orange-600">系綜平均</span>
+          </h1>
+          <p class="text-base sm:text-lg text-slate-600 font-medium">
+            一個單次期望報酬率高達 <span id="header-ev-badge" class="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">+5.00%</span> 的公平硬幣遊戲，為什麼長期玩下去個人幾乎一定會破產？
+          </p>
+        </div>
+
+        <!-- 初始設定摘要徽章 -->
+        <div class="flex flex-wrap lg:flex-col items-start lg:items-end gap-2 shrink-0 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-500">實驗基準設定</div>
+          <div class="text-sm sm:text-base font-bold text-slate-800">
+            初始本金 <span class="tabular-nums text-blue-700">$10,000</span> • 平行玩家 <span class="tabular-nums text-orange-700">N = 1,000 人</span>
+          </div>
+          <div id="header-rule-summary" class="text-xs sm:text-sm text-slate-600">
+            正面(50%)：<span class="font-bold text-emerald-700">+50%</span> ｜ 反面(50%)：<span class="font-bold text-rose-700">-40%</span> ｜ 單次下注：<span class="font-bold text-slate-900">100%</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. 模擬控制列與參數調整面板 -->
+    <section class="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-5 space-y-4">
+      <!-- 第一排：課堂即時互動控制按鈕 + 最新一次投擲結果徽章 -->
+      <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        
+        <!-- 播放與單步控制按鈕群 -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button id="btn-step" type="button"
+            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-sm sm:text-base shadow-sm transition cursor-pointer">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
+            </svg>
+            <span>投擲 1 次（單步演示）</span>
+          </button>
+
+          <button id="btn-play" type="button"
+            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-sm sm:text-base shadow-sm transition cursor-pointer">
+            <svg id="icon-play" class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+            <svg id="icon-pause" class="w-5 h-5 hidden" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+            </svg>
+            <span id="btn-play-text">自動播放</span>
+          </button>
+
+          <!-- 播放速度切換 -->
+          <div class="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200" role="group" aria-label="播放速度">
+            <button type="button" data-speed="450" class="speed-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">慢速</button>
+            <button type="button" data-speed="120" class="speed-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-white text-blue-700 shadow-xs transition cursor-pointer">正常</button>
+            <button type="button" data-speed="25" class="speed-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">極速</button>
+          </div>
+
+          <button id="btn-run-all" type="button"
+            class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 active:scale-[0.99] text-white font-bold text-sm sm:text-base shadow-sm transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+            </svg>
+            <span>一鍵跑完所有回合</span>
+          </button>
+
+          <button id="btn-reset" type="button"
+            class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 active:scale-[0.99] text-slate-800 border border-slate-300 font-bold text-sm sm:text-base transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span>重新抽樣（換一組新硬幣）</span>
+          </button>
+        </div>
+
+        <!-- 最新投擲結果視覺徽章 -->
+        <div id="latest-toss-container" class="flex items-center justify-between sm:justify-end gap-3 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 min-w-[270px]">
+          <div class="text-xs font-bold text-slate-500">你的最新一擲：</div>
+          <div id="latest-toss-badge" class="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold text-sm">
+            <span>尚未投擲（第 0 回合）</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 第二排：可折疊/展開的自訂參數控制列 -->
+      <div class="pt-3 border-t border-slate-100">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <button id="btn-toggle-params" type="button"
+            class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-700 hover:text-blue-700 transition cursor-pointer">
+            <svg id="icon-params-chevron" class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+            <span>參數自訂與下注比例調整（支援課堂即時實驗）</span>
+          </button>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btn-preset-classic" type="button"
+              class="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition cursor-pointer">
+              恢復經典設定 (+50% / -40% / 全押)
+            </button>
+            <button id="btn-preset-kelly" type="button"
+              class="px-3 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300 transition cursor-pointer">
+              🧪 套用凱利比例 (下注 25%)
+            </button>
+          </div>
+        </div>
+
+        <div id="params-panel" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-slate-50/80 p-3.5 rounded-xl border border-slate-200/80">
+          <!-- 總投擲回合 T -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <label for="slider-rounds" class="text-slate-700">總投擲回合數 (T)</label>
+              <span id="val-rounds" class="tabular-nums text-blue-700">100 次</span>
+            </div>
+            <input id="slider-rounds" type="range" min="20" max="250" step="5" value="100" class="w-full h-2 bg-slate-200 rounded-lg" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>20 次</span>
+              <span>100 次</span>
+              <span>250 次</span>
+            </div>
+          </div>
+
+          <!-- 正面報酬率 -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <label for="slider-win" class="text-slate-700">正面報酬率 (50% 機率)</label>
+              <span id="val-win" class="tabular-nums text-emerald-700">+50%</span>
+            </div>
+            <input id="slider-win" type="range" min="10" max="150" step="5" value="50" class="w-full h-2 bg-slate-200 rounded-lg" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>+10%</span>
+              <span>+50%</span>
+              <span>+150%</span>
+            </div>
+          </div>
+
+          <!-- 反面虧損率 -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <label for="slider-loss" class="text-slate-700">反面虧損率 (50% 機率)</label>
+              <span id="val-loss" class="tabular-nums text-rose-700">-40%</span>
+            </div>
+            <input id="slider-loss" type="range" min="5" max="90" step="5" value="40" class="w-full h-2 bg-slate-200 rounded-lg" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>-5%</span>
+              <span>-40%</span>
+              <span>-90%</span>
+            </div>
+          </div>
+
+          <!-- 單次下注比例 f -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <label for="slider-fraction" class="text-slate-700">單次下注資產比例 (f)</label>
+              <span id="val-fraction" class="tabular-nums text-indigo-700">100% (全押)</span>
+            </div>
+            <input id="slider-fraction" type="range" min="5" max="100" step="5" value="100" class="w-full h-2 bg-slate-200 rounded-lg" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>5%</span>
+              <span>25% (凱利)</span>
+              <span>100%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 即時數據儀表板（4 張高對比 KPI 卡片） -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <!-- 卡片 1：目前進度與「你」的正反面統計 -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs sm:text-sm font-bold text-slate-500">模擬進度（第 t / T 回合）</span>
+          <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+        </div>
+        <div class="my-2">
+          <div id="kpi-step" class="tabular-nums text-2xl sm:text-3xl font-black text-slate-900">100 / 100</div>
+        </div>
+        <div id="kpi-coin-stats" class="text-xs sm:text-sm font-medium text-slate-600 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-100">
+          你的紀錄：正面 50 次 • 反面 50 次
+        </div>
+      </div>
+
+      <!-- 卡片 2：你的當前資產（單人時間路徑） -->
+      <div class="bg-white rounded-2xl border-2 border-blue-200 shadow-sm p-5 flex flex-col justify-between relative overflow-hidden">
+        <div class="flex items-center justify-between">
+          <span class="text-xs sm:text-sm font-bold text-blue-800">你的當前資產（時間路徑）</span>
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800">單一個體</span>
+        </div>
+        <div class="my-2">
+          <div id="kpi-you-wealth" class="tabular-nums text-2xl sm:text-3xl font-black text-blue-700">$59.05</div>
+        </div>
+        <div class="flex items-center justify-between text-xs sm:text-sm">
+          <span class="text-slate-500 font-medium">累積總報酬率：</span>
+          <span id="kpi-you-return" class="tabular-nums font-bold px-2.5 py-0.5 rounded-md bg-rose-100 text-rose-800">-99.41%</span>
+        </div>
+      </div>
+
+      <!-- 卡片 3：千人平均資產（系綜平均 Ensemble Mean） -->
+      <div class="bg-white rounded-2xl border-2 border-orange-200 shadow-sm p-5 flex flex-col justify-between relative overflow-hidden">
+        <div class="flex items-center justify-between">
+          <span class="text-xs sm:text-sm font-bold text-orange-800">千人平均資產（系綜平均）</span>
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-orange-100 text-orange-800">N = 1,000 均值</span>
+        </div>
+        <div class="my-2">
+          <div id="kpi-mean-wealth" class="tabular-nums text-2xl sm:text-3xl font-black text-orange-600">$1,315,013</div>
+        </div>
+        <div class="flex items-center justify-between text-xs sm:text-sm">
+          <span class="text-slate-500 font-medium">系綜總報酬率：</span>
+          <span id="kpi-mean-return" class="tabular-nums font-bold px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800">+13,050%</span>
+        </div>
+      </div>
+
+      <!-- 卡片 4：千人中位數資產 & 當前「賺錢人數比例」 -->
+      <div class="bg-white rounded-2xl border-2 border-purple-200 shadow-sm p-5 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs sm:text-sm font-bold text-purple-800">千人中位數資產（典型命運）</span>
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-purple-100 text-purple-800">第 50 百分位</span>
+        </div>
+        <div class="my-2">
+          <div id="kpi-median-wealth" class="tabular-nums text-2xl sm:text-3xl font-black text-purple-700">$59.05</div>
+        </div>
+        <div id="kpi-profitable-ratio" class="text-xs sm:text-sm font-bold text-rose-700 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200">
+          僅 3.5% 高於本金（96.5% 虧損）
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 主視覺化區：雙圖表並排佈局 -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      
+      <!-- 圖表 A（佔 7 欄）：核心資產走勢對比圖 -->
+      <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg sm:text-xl font-black text-slate-900">資產走勢對比：系綜平均 vs. 個人時間路徑</h2>
+            <p id="chart-scale-hint" class="text-xs sm:text-sm text-slate-500 mt-0.5">
+              目前為<strong class="text-slate-800">對數座標（Log Scale）</strong>：直線斜率即為複利成長率，清楚對比一正一負的命運分岔。
+            </p>
+          </div>
+
+          <!-- 線性座標 vs 對數座標 一鍵切換 -->
+          <div class="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 self-start sm:self-center shrink-0">
+            <button id="btn-scale-linear" type="button"
+              class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">
+              線性座標 (Linear)
+            </button>
+            <button id="btn-scale-log" type="button"
+              class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-blue-600 text-white shadow-xs transition cursor-pointer">
+              對數座標 (Log)
+            </button>
+          </div>
+        </div>
+
+        <!-- 可勾選的圖例開關列 -->
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/80 text-xs sm:text-sm font-bold">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="toggle-mean" checked class="rounded text-orange-600 focus:ring-0" />
+            <span class="w-4 h-1 bg-orange-600 inline-block rounded"></span>
+            <span class="text-slate-800">千人平均（系綜）</span>
+          </label>
+
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="toggle-you" checked class="rounded text-blue-600 focus:ring-0" />
+            <span class="w-4 h-1 bg-blue-600 inline-block rounded"></span>
+            <span class="text-slate-800">你的資產</span>
+          </label>
+
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="toggle-median" checked class="rounded text-purple-600 focus:ring-0" />
+            <span class="w-4 h-1 bg-purple-600 inline-block rounded"></span>
+            <span class="text-slate-800">千人中位數</span>
+          </label>
+
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="toggle-theory" checked class="rounded text-slate-600 focus:ring-0" />
+            <span class="w-4 h-0.5 border-t-2 border-dashed border-slate-500 inline-block"></span>
+            <span class="text-slate-600">理論期望值與幾何均值</span>
+          </label>
+
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input type="checkbox" id="toggle-spaghetti" checked class="rounded text-slate-400 focus:ring-0" />
+            <span class="w-4 h-0.5 bg-slate-400/70 inline-block"></span>
+            <span class="text-slate-600">25 位其他玩家軌跡</span>
+          </label>
+        </div>
+
+        <!-- Chart.js 響應式畫布容器 -->
+        <div class="relative w-full h-[340px] sm:h-[400px]">
+          <canvas id="trajectoryChart"></canvas>
+        </div>
+      </div>
+
+      <!-- 圖表 B（佔 5 欄）：千人財富分佈與貧富差距拆解 -->
+      <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between space-y-4">
+        <div>
+          <h2 class="text-lg sm:text-xl font-black text-slate-900">千人財富分佈與極端偏態拆解</h2>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+            當前回合下，1,000 位平行宇宙玩家的最終財富落點（初始本金 $10,000）
+          </p>
+        </div>
+
+        <!-- 四大財富區間水平長條圖 -->
+        <div class="space-y-3.5 my-auto">
+          <!-- 區間 1：嚴重虧損 -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <span class="text-rose-800">1. 嚴重虧損（&lt; $1,000，虧損逾 90%）</span>
+              <span id="dist-count-0" class="tabular-nums text-rose-700">860 人 (86.0%)</span>
+            </div>
+            <div class="w-full h-6 bg-slate-100 rounded-lg overflow-hidden border border-slate-200/80 p-0.5">
+              <div id="dist-bar-0" class="h-full bg-rose-600 rounded-md transition-all duration-200" style="width: 86%"></div>
+            </div>
+          </div>
+
+          <!-- 區間 2：一般虧損 -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <span class="text-amber-800">2. 一般虧損（$1,000 ~ $9,999）</span>
+              <span id="dist-count-1" class="tabular-nums text-amber-700">105 人 (10.5%)</span>
+            </div>
+            <div class="w-full h-6 bg-slate-100 rounded-lg overflow-hidden border border-slate-200/80 p-0.5">
+              <div id="dist-bar-1" class="h-full bg-amber-500 rounded-md transition-all duration-200" style="width: 10.5%"></div>
+            </div>
+          </div>
+
+          <!-- 區間 3：實現獲利 -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <span class="text-emerald-800">3. 實現獲利（$10,000 ~ $99,999）</span>
+              <span id="dist-count-2" class="tabular-nums text-emerald-700">25 人 (2.5%)</span>
+            </div>
+            <div class="w-full h-6 bg-slate-100 rounded-lg overflow-hidden border border-slate-200/80 p-0.5">
+              <div id="dist-bar-2" class="h-full bg-emerald-500 rounded-md transition-all duration-200" style="width: 2.5%"></div>
+            </div>
+          </div>
+
+          <!-- 區間 4：極端幸運兒 -->
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs sm:text-sm font-bold">
+              <span class="text-indigo-800">4. 極端幸運兒（≥ $100,000）</span>
+              <span id="dist-count-3" class="tabular-nums text-indigo-700">10 人 (1.0%)</span>
+            </div>
+            <div class="w-full h-6 bg-slate-100 rounded-lg overflow-hidden border border-slate-200/80 p-0.5">
+              <div id="dist-bar-3" class="h-full bg-indigo-600 rounded-md transition-all duration-200" style="width: 1%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 極端貧富差距真相揭露框 -->
+        <div class="bg-amber-50/90 border-2 border-amber-200 rounded-xl p-4 space-y-2.5">
+          <div class="flex items-center gap-2 text-xs sm:text-sm font-black text-amber-900">
+            <span>🔍 系綜平均被極端值拉高的真相</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="bg-white rounded-lg p-3 border border-amber-200/80">
+              <div class="text-xs font-bold text-slate-500">全場第 1 名幸運兒資產</div>
+              <div id="stat-top1-wealth" class="tabular-nums text-base sm:text-lg font-black text-indigo-700 mt-0.5">$450,000,000</div>
+              <div id="stat-top1-heads" class="text-[11px] text-slate-500 mt-0.5">擲出 68 次正面 / 32 次反面</div>
+            </div>
+            <div class="bg-white rounded-lg p-3 border border-amber-200/80">
+              <div class="text-xs font-bold text-slate-500">前 1% 富豪（前 10 名）佔總財富</div>
+              <div id="stat-top1pct-share" class="tabular-nums text-base sm:text-lg font-black text-orange-600 mt-0.5">98.4%</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">少數贏家掩蓋了多數人的破產</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 底部「物理與金融物理解析＆課堂思考題」教學面板 -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <!-- 分頁籤導覽列 -->
+      <div class="flex flex-wrap items-center justify-between bg-slate-100/80 border-b border-slate-200 px-4 pt-3 gap-2">
+        <div class="flex flex-wrap gap-1.5" role="tablist">
+          <button type="button" data-tab="tab-math"
+            class="edu-tab px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-black bg-white text-blue-700 border-t border-x border-slate-200 -mb-px transition cursor-pointer">
+            📐 1. 數學直覺：加法 vs. 乘法
+          </button>
+          <button type="button" data-tab="tab-physics"
+            class="edu-tab px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">
+            ⚛️ 2. 物理類比：什麼是遍歷性破缺？
+          </button>
+          <button type="button" data-tab="tab-discussion"
+            class="edu-tab px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer">
+            💬 3. 課堂討論問題 &amp; 凱利比例互動小實驗
+          </button>
+        </div>
+
+        <button id="btn-toggle-edu" type="button"
+          class="mb-2 px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer">
+          收合教學面板 ▲
+        </button>
+      </div>
+
+      <!-- 分頁內容區 -->
+      <div id="edu-content-wrapper" class="p-5 sm:p-6">
+        
+        <!-- 分頁 1：數學直覺：加法 vs. 乘法 -->
+        <div id="tab-math" class="edu-pane grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div class="bg-orange-50/60 border border-orange-200 rounded-xl p-5 space-y-3">
+            <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-orange-100 text-orange-900 text-xs font-black">
+              系綜視角（橫切面平均）
+            </div>
+            <h3 class="text-lg font-black text-slate-900">算術平均數（Arithmetic Mean）：每局 +5.0%</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              若 1,000 人同時玩一次，約 500 人資產變成 <span class="font-bold">1.5 倍</span>，500 人變成 <span class="font-bold">0.6 倍</span>：
+            </p>
+            <div class="bg-white border border-orange-200 rounded-lg p-3 tabular-nums text-sm sm:text-base font-bold text-orange-800 text-center">
+              E[倍數] = 0.5 × 1.5 + 0.5 × 0.6 = 1.05（每局 +5.0%）
+            </div>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              因為「虧損最多只會歸零（下有底）」，而「連贏的報酬是指數爆炸（上不封頂）」，只要平行宇宙夠多，極少數連贏者的天文數字財富就能把全體平均值一路往上拉升至 <span class="font-bold">$10,000 × 1.05<sup>100</sup> ≈ $131.5 萬</span>。
+            </p>
+          </div>
+
+          <div class="bg-blue-50/60 border border-blue-200 rounded-xl p-5 space-y-3">
+            <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-blue-100 text-blue-900 text-xs font-black">
+              時間視角（個人連續複利）
+            </div>
+            <h3 class="text-lg font-black text-slate-900">幾何平均數（Geometric Mean）：每局 -5.13%</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              對同一個人而言，資產是<strong>乘法累積</strong>。假設投擲 2 次，運氣不偏不倚「1 正 1 反」：
+            </p>
+            <div class="bg-white border border-blue-200 rounded-lg p-3 tabular-nums text-sm sm:text-base font-bold text-blue-800 text-center">
+              $10,000 × 1.5 × 0.6 = $9,000（兩局淨虧 -10%！）<br/>
+              G[倍數] = √(1.5 × 0.6) = √0.90 ≈ 0.9487（每局 -5.13%）
+            </div>
+            <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              虧損 40% 後，必須上漲 <strong>66.7%</strong> 才能回到原點。隨著時間拉長，典型個體資產會沿著 <span class="font-bold">$10,000 × 0.9487<sup>100</sup> ≈ $59.05</span> 趨近於零。
+            </p>
+          </div>
+        </div>
+
+        <!-- 分頁 2：物理類比：什麼是遍歷性破缺？ -->
+        <div id="tab-physics" class="edu-pane hidden space-y-4">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-3">
+            <h3 class="text-lg font-black text-slate-900">什麼是「遍歷性（Ergodicity）」？</h3>
+            <p class="text-sm sm:text-base text-slate-700 leading-relaxed">
+              在統計物理學中，如果追蹤<strong>「單一粒子在長時間內的平均行為（時間平均）」</strong>，其結果等於<strong>「同一瞬間觀察整箱無數個粒子的平均狀態（系綜平均）」</strong>，我們就稱這個系統具有<strong>遍歷性</strong>。
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div class="border border-emerald-200 bg-emerald-50/40 rounded-xl p-5 space-y-2.5">
+              <div class="text-sm font-black text-emerald-900">✅ 物理系統：密封箱中的理想氣體（滿足遍歷性）</div>
+              <ul class="text-sm text-slate-700 space-y-2 list-disc list-inside leading-relaxed">
+                <li><strong>相加性與能量守恆：</strong>氣體分子碰撞時交換動能，總能量守恆，不會有單一分子無限吸走整箱氣體的能量。</li>
+                <li><strong>無破產邊界：</strong>分子即使暫時速度趨近於零，下一次碰撞仍能重新獲得動能。</li>
+                <li><strong>結論：</strong>量測 1 顆分子一小時的平均動能，與量測 10<sup>23</sup> 顆分子一瞬間的平均動能完全一致。</li>
+              </ul>
+            </div>
+
+            <div class="border border-rose-200 bg-rose-50/40 rounded-xl p-5 space-y-2.5">
+              <div class="text-sm font-black text-rose-900">⚠️ 金融系統：個人資本複利（遍歷性破缺 Ergodicity Breaking）</div>
+              <ul class="text-sm text-slate-700 space-y-2 list-disc list-inside leading-relaxed">
+                <li><strong>乘法累積動態：</strong>財富變化是比例相乘，波動率（變異數）會直接侵蝕長期幾何成長率（波動率拖累 Volatility Drag）。</li>
+                <li><strong>不可逆的吸收壁（Absorbing Barrier）：</strong>一旦破產歸零，遊戲立刻結束；你無法向「平行宇宙中暴富的另一個自己」均分財富。</li>
+                <li><strong>結論：</strong>傳統金融教科書常把「系綜期望值」誤當成「個人長期報酬」，導致過度槓桿與系統性危機。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- 分頁 3：課堂討論問題 & 凱利比例互動小實驗 -->
+        <div id="tab-discussion" class="edu-pane hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- 左側：3 個課堂引導問題 -->
+          <div class="lg:col-span-7 space-y-3">
+            <h3 class="text-lg font-black text-slate-900">小組思辨與課堂討論提問</h3>
+            <div class="space-y-2.5">
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="font-bold text-slate-900 text-sm sm:text-base">問題 1：「期望值為正」的投資策略，為什麼多數散戶卻在虧錢？</div>
+                <p class="text-xs sm:text-sm text-slate-600 mt-1">
+                  當基金經理人或量化策略展示「平均年化報酬 +5%」時，這個數字是「系綜平均」還是「時間平均」？如果投資人重壓單一標的或開高槓桿，會發生什麼事？
+                </p>
+              </div>
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="font-bold text-slate-900 text-sm sm:text-base">問題 2：生存者偏差與平行宇宙的幻覺</div>
+                <p class="text-xs sm:text-sm text-slate-600 mt-1">
+                  在右上方「千人財富分佈」中，那位資產破億的「全場第 1 名幸運兒」與破產的 965 人玩的是完全相同的硬幣。現實社會中，媒體與暢銷書只會採訪誰？這如何誤導我們的決策？
+                </p>
+              </div>
+              <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="font-bold text-slate-900 text-sm sm:text-base">問題 3：不改變硬幣勝率，如何把「時間平均」變成正數？</div>
+                <p class="text-xs sm:text-sm text-slate-600 mt-1">
+                  既然「100% 全押」會因為一次反面 (-40%) 造成重傷，如果我們每次只拿出一部分資金下注（保留現金緩衝），個人資產曲線會如何改變？
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右側：凱利準則互動小實驗卡片 -->
+          <div class="lg:col-span-5 bg-indigo-50/80 border-2 border-indigo-200 rounded-2xl p-5 flex flex-col justify-between space-y-4">
+            <div class="space-y-2.5">
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-600 text-white text-xs font-black">
+                🧪 課堂即時實驗：凱利準則 (Kelly Criterion)
+              </div>
+              <h4 class="text-lg font-black text-indigo-950">降低單次下注比例，化解遍歷性破產陷阱</h4>
+              <p class="text-xs sm:text-sm text-indigo-900/90 leading-relaxed">
+                物理學家約翰·凱利（John Kelly）在 1956 年提出：面對不對稱賠率，最大化<strong>時間平均（幾何成長率）</strong>的最佳下注比例為：
+              </p>
+              <div class="bg-white border border-indigo-200 rounded-xl p-3 tabular-nums text-xs sm:text-sm font-bold text-indigo-900">
+                f* = (勝率 / 虧損幅度) - (敗率 / 獲利幅度)<br/>
+                f* = (0.5 / 0.40) - (0.5 / 0.50) = 1.25 - 1.00 = <span class="text-emerald-700 font-black">25%</span>
+              </div>
+              <p class="text-xs text-indigo-800 leading-relaxed">
+                點擊下方按鈕，將用<strong>完全相同的一組硬幣序列</strong>，把下注比例從 100% 調整為 25%（正面資產 +12.5%、反面資產 -10%），讓幾何平均倍數由 0.9487 逆轉為 <strong>1.0062 (+0.62%/局)</strong>！
+              </p>
+            </div>
+
+            <div class="space-y-2 pt-2">
+              <button id="btn-exp-kelly" type="button"
+                class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-black text-sm sm:text-base shadow-sm transition cursor-pointer">
+                🚀 執行實驗：調整為 25% 凱利比例並觀察曲線逆轉
+              </button>
+              <button id="btn-exp-allin" type="button"
+                class="w-full py-2 px-4 rounded-xl bg-white hover:bg-indigo-100 text-indigo-900 border border-indigo-300 font-bold text-xs sm:text-sm transition cursor-pointer">
+                ↩️ 切回 100% 全押對照組（使用同一組硬幣）
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </div>
+
+  <!-- 核心模擬與視覺化腳本 -->
+  <script>
+    /**
+     * 拋硬幣遍歷性悖論互動教學模擬器
+     * ------------------------------------------------------------
+     * 核心架構：
+     * 1. 預先產生 N=1,000 位玩家在 MAX_T=250 回合內的獨立硬幣結果矩陣 (0 或 1)。
+     *    優點：當教師在課堂上切換「100% 全押」與「25% 凱利比例」或調整報酬率時，
+     *    可以在完全相同的硬幣運氣序列下進行 A/B 對照，直觀呈現資金控管對時間平均的決定性影響。
+     * 2. 預先計算每個回合 t (0..T) 的：
+     *    - 玩家 0（「你」）的資產路徑
+     *    - 千人系綜平均（Ensemble Mean）
+     *    - 千人中位數（Ensemble Median）
+     *    - 理論期望值曲線與理論幾何平均曲線
+     *    - 25 條背景玩家軌跡（Spaghetti Paths）
+     * 3. 支援「單步投擲」、「自動播放（三段變速）」、「一鍵跑完」與「線性/對數座標即時切換」。
+     */
+
+    // 系統常數設定
+    const NUM_PLAYERS = 1000;
+    const MAX_ROUNDS = 250;
+    const INITIAL_WEALTH = 10000;
+    const SPAGHETTI_COUNT = 25;
+
+    // 模擬器狀態物件
+    const state = {
+      totalRounds: 100,       // T: 總回合數 (20 ~ 250)
+      currentStep: 100,       // t: 目前已投擲回合數 (初始載入直接展示完整 100 回合對比)
+      winPct: 50,             // 正面報酬率 (%)
+      lossPct: 40,            // 反面虧損率 (%)
+      betFraction: 100,       // 單次下注比例 (%)
+      scaleType: 'logarithmic', // 圖表 Y 軸座標類型：'linear' 或 'logarithmic'
+      isPlaying: false,       // 自動播放狀態
+      playSpeedMs: 120,       // 自動播放間隔 (毫秒)
+      playTimer: null,        // setInterval 計時器參照
+
+      // 原始硬幣矩陣：flips[playerIdx][roundIdx] -> 1 代表正面, 0 代表反面
+      flips: [],
+
+      // 預計算的時間序列數據 (長度為 totalRounds + 1)
+      wealthMatrix: [],       // wealthMatrix[playerIdx][t]
+      youSeries: [],          // 玩家 0 的資產序列
+      meanSeries: [],         // 千人平均資產序列
+      medianSeries: [],       // 千人中位數資產序列
+      theoEvSeries: [],       // 理論期望值序列
+      theoGeoSeries: [],      // 理論幾何平均序列
+      spaghettiSeries: [],    // 玩家 1..25 的資產序列
+      youHeadsCount: []       // 玩家 0 截至第 t 回合的累積正面次數
+    };
+
+    // Chart.js 實例
+    let trajectoryChart = null;
+
+    /**
+     * 格式化金額顯示（兼顧極大天文數字與極小趨近歸零數值）
+     */
+    function formatCurrency(val) {
+      if (val === null || val === undefined || isNaN(val)) return '$0';
+      if (val === 0) return '$0.00';
+      if (val >= 1e12) {
+        return '$' + val.toExponential(2);
+      }
+      if (val >= 1e8) {
+        return '$' + (val / 1e8).toFixed(2) + ' 億';
+      }
+      if (val >= 1000) {
+        return '$' + Math.round(val).toLocaleString('en-US');
+      }
+      if (val >= 1) {
+        return '$' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      if (val >= 0.0001) {
+        return '$' + val.toFixed(4);
+      }
+      return '$' + val.toExponential(2);
+    }
+
+    /**
+     * 格式化百分比報酬率
+     */
+    function formatReturnPct(wealth) {
+      const pct = ((wealth - INITIAL_WEALTH) / INITIAL_WEALTH) * 100;
+      const sign = pct >= 0 ? '+' : '';
+      if (Math.abs(pct) >= 1e6) {
+        return sign + pct.toExponential(2) + '%';
+      }
+      if (Math.abs(pct) >= 1000) {
+        return sign + Math.round(pct).toLocaleString('en-US') + '%';
+      }
+      return sign + pct.toFixed(2) + '%';
+    }
+
+    /**
+     * 產生全新的 N × MAX_ROUNDS 公平硬幣隨機矩陣
+     */
+    function generateNewCoinFlips() {
+      state.flips = new Array(NUM_PLAYERS);
+      for (let i = 0; i < NUM_PLAYERS; i++) {
+        const playerFlips = new Uint8Array(MAX_ROUNDS);
+        for (let t = 0; t < MAX_ROUNDS; t++) {
+          playerFlips[t] = Math.random() < 0.5 ? 1 : 0;
+        }
+        state.flips[i] = playerFlips;
+      }
+    }
+
+    /**
+     * 根據目前的報酬率、下注比例與硬幣矩陣，計算所有統計序列
+     */
+    function recomputeSimulationData() {
+      const T = state.totalRounds;
+      const f = state.betFraction / 100;
+      const rWin = state.winPct / 100;
+      const rLoss = state.lossPct / 100;
+
+      // 單次投擲的實際資產乘數 u (正面) 與 d (反面)
+      const u = 1 + f * rWin;
+      const d = Math.max(0, 1 - f * rLoss);
+
+      // 算術平均乘數與幾何平均乘數
+      const arithMultiplier = 0.5 * u + 0.5 * d;
+      const geomMultiplier = Math.sqrt(u * d);
+
+      // 初始化陣列
+      state.wealthMatrix = new Array(NUM_PLAYERS);
+      for (let i = 0; i < NUM_PLAYERS; i++) {
+        const wArr = new Float64Array(T + 1);
+        wArr[0] = INITIAL_WEALTH;
+        const pFlips = state.flips[i];
+        for (let t = 1; t <= T; t++) {
+          wArr[t] = wArr[t - 1] * (pFlips[t - 1] === 1 ? u : d);
+        }
+        state.wealthMatrix[i] = wArr;
+      }
+
+      // 計算玩家 0 的累積正面次數
+      state.youHeadsCount = new Uint16Array(T + 1);
+      state.youHeadsCount[0] = 0;
+      for (let t = 1; t <= T; t++) {
+        state.youHeadsCount[t] = state.youHeadsCount[t - 1] + state.flips[0][t - 1];
+      }
+
+      // 計算每個時間點 t 的系綜平均、中位數與理論曲線
+      state.youSeries = new Array(T + 1);
+      state.meanSeries = new Array(T + 1);
+      state.medianSeries = new Array(T + 1);
+      state.theoEvSeries = new Array(T + 1);
+      state.theoGeoSeries = new Array(T + 1);
+
+      const sliceBuffer = new Float64Array(NUM_PLAYERS);
+
+      for (let t = 0; t <= T; t++) {
+        let sum = 0;
+        for (let i = 0; i < NUM_PLAYERS; i++) {
+          const val = state.wealthMatrix[i][t];
+          sum += val;
+          sliceBuffer[i] = val;
+        }
+        // 排序以取得精確中位數
+        sliceBuffer.sort();
+        const medianVal = (sliceBuffer[NUM_PLAYERS / 2 - 1] + sliceBuffer[NUM_PLAYERS / 2]) / 2;
+
+        state.youSeries[t] = state.wealthMatrix[0][t];
+        state.meanSeries[t] = sum / NUM_PLAYERS;
+        state.medianSeries[t] = medianVal;
+        state.theoEvSeries[t] = INITIAL_WEALTH * Math.pow(arithMultiplier, t);
+        state.theoGeoSeries[t] = INITIAL_WEALTH * Math.pow(geomMultiplier, t);
+      }
+
+      // 抽取玩家 1..25 作為背景軌跡
+      state.spaghettiSeries = [];
+      for (let i = 1; i <= SPAGHETTI_COUNT; i++) {
+        state.spaghettiSeries.push(Array.from(state.wealthMatrix[i]));
+      }
+
+      // 確保 currentStep 不超過新的 totalRounds
+      if (state.currentStep > T) {
+        state.currentStep = T;
+      }
+
+      updateHeaderFormulaSummary(arithMultiplier, geomMultiplier);
+    }
+
+    /**
+     * 更新頂部標題列的期望值與規則摘要
+     */
+    function updateHeaderFormulaSummary(arithMultiplier, geomMultiplier) {
+      const evPct = (arithMultiplier - 1) * 100;
+      const geoPct = (geomMultiplier - 1) * 100;
+
+      const evBadge = document.getElementById('header-ev-badge');
+      const evSign = evPct >= 0 ? '+' : '';
+      evBadge.textContent = `${evSign}${evPct.toFixed(2)}%`;
+      if (evPct >= 0) {
+        evBadge.className = 'font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200';
+      } else {
+        evBadge.className = 'font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200';
+      }
+
+      const summaryEl = document.getElementById('header-rule-summary');
+      const geoSign = geoPct >= 0 ? '+' : '';
+      const geoColor = geoPct >= 0 ? 'text-emerald-700' : 'text-rose-700';
+      summaryEl.innerHTML = `
+        正面(50%)：<span class="font-bold text-emerald-700">+${state.winPct}%</span> ｜ 
+        反面(50%)：<span class="font-bold text-rose-700">-${state.lossPct}%</span> ｜ 
+        下注：<span class="font-bold text-indigo-700">${state.betFraction}%</span> ｜ 
+        幾何均值：<span class="font-bold ${geoColor}">${geoSign}${geoPct.toFixed(2)}%</span>
+      `;
+    }
+
+    /**
+     * 初始化 Chart.js 資產走勢對比圖
+     */
+    function initTrajectoryChart() {
+      const ctx = document.getElementById('trajectoryChart').getContext('2d');
+
+      const datasets = [
+        // 0: 千人平均資產（系綜平均）
+        {
+          label: '千人平均資產（系綜平均）',
+          data: [],
+          borderColor: '#ea580c',
+          backgroundColor: '#ea580c',
+          borderWidth: 3.5,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          tension: 0.15,
+          order: 1
+        },
+        // 1: 你的資產（單人時間路徑）
+        {
+          label: '你的資產（單人時間路徑）',
+          data: [],
+          borderColor: '#2563eb',
+          backgroundColor: '#2563eb',
+          borderWidth: 3.5,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          tension: 0.1,
+          order: 0
+        },
+        // 2: 千人中位數資產
+        {
+          label: '千人中位數資產',
+          data: [],
+          borderColor: '#9333ea',
+          backgroundColor: '#9333ea',
+          borderWidth: 2.8,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          tension: 0.15,
+          order: 2
+        },
+        // 3: 理論期望值曲線
+        {
+          label: '理論期望值 (算術平均)',
+          data: [],
+          borderColor: '#f59e0b',
+          borderWidth: 2,
+          borderDash: [6, 5],
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          tension: 0.1,
+          order: 3
+        },
+        // 4: 理論幾何平均曲線
+        {
+          label: '理論幾何平均 (時間典型)',
+          data: [],
+          borderColor: '#a855f7',
+          borderWidth: 2,
+          borderDash: [6, 5],
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          tension: 0.1,
+          order: 4
+        }
+      ];
+
+      // 加入 25 條背景個體路徑 (索引 5 .. 29)
+      for (let i = 0; i < SPAGHETTI_COUNT; i++) {
+        datasets.push({
+          label: `背景玩家 #${i + 2}`,
+          data: [],
+          borderColor: 'rgba(148, 163, 184, 0.32)',
+          borderWidth: 1,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          tension: 0.1,
+          order: 10
+        });
+      }
+
+      trajectoryChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: datasets
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: {
+            mode: 'index',
+            intersect: false
+          },
+          plugins: {
+            legend: {
+              display: false // 使用上方自訂的高對比可勾選圖例
+            },
+            tooltip: {
+              backgroundColor: 'rgba(15, 23, 42, 0.94)',
+              titleFont: { family: '"Noto Sans TC", sans-serif', size: 13, weight: 'bold' },
+              bodyFont: { family: '"JetBrains Mono", "Noto Sans TC", sans-serif', size: 12 },
+              padding: 12,
+              cornerRadius: 10,
+              filter: function(tooltipItem) {
+                // 只顯示前 5 條主要指標曲線，避免 25 條背景線洗版
+                return tooltipItem.datasetIndex < 5;
+              },
+              callbacks: {
+                title: function(items) {
+                  return `第 ${items[0].label} 回合`;
+                },
+                label: function(context) {
+                  return ` ${context.dataset.label}：${formatCurrency(context.parsed.y)}`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              title: {
+                display: true,
+                text: '投擲回合數 (t)',
+                color: '#475569',
+                font: { family: '"Noto Sans TC", sans-serif', size: 12, weight: 'bold' }
+              },
+              grid: {
+                color: 'rgba(226, 232, 240, 0.7)'
+              },
+              ticks: {
+                color: '#475569',
+                maxTicksLimit: 12,
+                font: { family: '"JetBrains Mono", sans-serif', size: 11 }
+              }
+            },
+            y: {
+              type: state.scaleType,
+              title: {
+                display: true,
+                text: '資產總額 (美元)',
+                color: '#475569',
+                font: { family: '"Noto Sans TC", sans-serif', size: 12, weight: 'bold' }
+              },
+              grid: {
+                color: 'rgba(226, 232, 240, 0.8)'
+              },
+              ticks: {
+                color: '#475569',
+                font: { family: '"JetBrains Mono", sans-serif', size: 11 },
+                callback: function(value) {
+                  // 對數座標只顯示主要 10 的冪次刻度，保持畫面清爽
+                  if (state.scaleType === 'logarithmic') {
+                    const log10 = Math.log10(value);
+                    if (Math.abs(log10 - Math.round(log10)) > 1e-6) {
+                      return '';
+                    }
+                  }
+                  return formatCurrency(value);
+                }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    /**
+     * 安全轉換數值以供對數座標繪製（避免 0 或極小值造成 Chart.js 錯誤）
+     */
+    function sanitizeForScale(arr, isLog) {
+      if (!isLog) return arr;
+      return arr.map(v => (v <= 1e-12 ? 1e-12 : v));
+    }
+
+    /**
+     * 更新整頁 UI（KPI 卡片、走勢圖、財富分佈長條圖、最新投擲徽章）
+     */
+    function renderAll() {
+      const t = state.currentStep;
+      const T = state.totalRounds;
+      const isLog = state.scaleType === 'logarithmic';
+
+      // 1. 更新最新一次投擲徽章
+      const badgeEl = document.getElementById('latest-toss-badge');
+      if (t === 0) {
+        badgeEl.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold text-sm';
+        badgeEl.innerHTML = '<span>尚未投擲（第 0 回合）</span>';
+      } else {
+        const lastFlip = state.flips[0][t - 1];
+        const f = state.betFraction / 100;
+        const effectiveWin = (f * state.winPct).toFixed(state.betFraction % 100 === 0 ? 0 : 1);
+        const effectiveLoss = (f * state.lossPct).toFixed(state.betFraction % 100 === 0 ? 0 : 1);
+
+        // 計算當前回合全場 1,000 人中有幾人擲出正面
+        let cohortHeads = 0;
+        for (let i = 0; i < NUM_PLAYERS; i++) {
+          cohortHeads += state.flips[i][t - 1];
+        }
+
+        if (lastFlip === 1) {
+          badgeEl.className = 'animate-coin inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold text-xs sm:text-sm';
+          badgeEl.innerHTML = `<span>🪙 第 ${t} 次：正面 (+${effectiveWin}%)</span><span class="text-emerald-700 font-medium text-xs">| 全場 ${cohortHeads} 人正面</span>`;
+        } else {
+          badgeEl.className = 'animate-coin inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-rose-100 border border-rose-300 text-rose-900 font-bold text-xs sm:text-sm';
+          badgeEl.innerHTML = `<span>🪙 第 ${t} 次：反面 (-${effectiveLoss}%)</span><span class="text-rose-700 font-medium text-xs">| 全場 ${cohortHeads} 人正面</span>`;
+        }
+      }
+
+      // 2. 更新 4 張 KPI 卡片
+      document.getElementById('kpi-step').textContent = `${t} / ${T}`;
+      const heads = state.youHeadsCount[t];
+      const tails = t - heads;
+      document.getElementById('kpi-coin-stats').textContent = `你的紀錄：正面 ${heads} 次 • 反面 ${tails} 次`;
+
+      const youWealth = state.youSeries[t];
+      const youReturnEl = document.getElementById('kpi-you-return');
+      document.getElementById('kpi-you-wealth').textContent = formatCurrency(youWealth);
+      youReturnEl.textContent = formatReturnPct(youWealth);
+      if (youWealth >= INITIAL_WEALTH) {
+        youReturnEl.className = 'tabular-nums font-bold px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800';
+      } else {
+        youReturnEl.className = 'tabular-nums font-bold px-2.5 py-0.5 rounded-md bg-rose-100 text-rose-800';
+      }
+
+      const meanWealth = state.meanSeries[t];
+      const meanReturnEl = document.getElementById('kpi-mean-return');
+      document.getElementById('kpi-mean-wealth').textContent = formatCurrency(meanWealth);
+      meanReturnEl.textContent = formatReturnPct(meanWealth);
+      if (meanWealth >= INITIAL_WEALTH) {
+        meanReturnEl.className = 'tabular-nums font-bold px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800';
+      } else {
+        meanReturnEl.className = 'tabular-nums font-bold px-2.5 py-0.5 rounded-md bg-rose-100 text-rose-800';
+      }
+
+      const medianWealth = state.medianSeries[t];
+      document.getElementById('kpi-median-wealth').textContent = formatCurrency(medianWealth);
+
+      // 3. 統計當前回合千人財富分佈、前 1 名與前 1% 佔比
+      let bracket0 = 0; // < $1,000
+      let bracket1 = 0; // $1,000 ~ $9,999.99
+      let bracket2 = 0; // $10,000 ~ $99,999.99
+      let bracket3 = 0; // >= $100,000
+      let profitableCount = 0;
+
+      const currentWealths = new Array(NUM_PLAYERS);
+      let totalEnsembleWealth = 0;
+
+      for (let i = 0; i < NUM_PLAYERS; i++) {
+        const w = state.wealthMatrix[i][t];
+        totalEnsembleWealth += w;
+        currentWealths[i] = { wealth: w, idx: i };
+
+        if (w >= INITIAL_WEALTH) profitableCount++;
+
+        if (w < 1000) bracket0++;
+        else if (w < 10000) bracket1++;
+        else if (w < 100000) bracket2++;
+        else bracket3++;
+      }
+
+      const profRatioEl = document.getElementById('kpi-profitable-ratio');
+      if (t === 0) {
+        profRatioEl.className = 'text-xs sm:text-sm font-bold text-slate-700 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200';
+        profRatioEl.textContent = '全員初始本金 $10,000（尚未開始）';
+      } else {
+        const profPct = ((profitableCount / NUM_PLAYERS) * 100).toFixed(1);
+        const lossPct = (100 - parseFloat(profPct)).toFixed(1);
+        if (profitableCount >= 500) {
+          profRatioEl.className = 'text-xs sm:text-sm font-bold text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200';
+          profRatioEl.textContent = `高達 ${profPct}% 獲利（僅 ${lossPct}% 虧損）`;
+        } else {
+          profRatioEl.className = 'text-xs sm:text-sm font-bold text-rose-700 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200';
+          profRatioEl.textContent = `僅 ${profPct}% 高於本金（${lossPct}% 虧損）`;
+        }
+      }
+
+      // 更新長條圖
+      const brackets = [bracket0, bracket1, bracket2, bracket3];
+      for (let b = 0; b < 4; b++) {
+        const pct = ((brackets[b] / NUM_PLAYERS) * 100).toFixed(1);
+        document.getElementById(`dist-count-${b}`).textContent = `${brackets[b]} 人 (${pct}%)`;
+        document.getElementById(`dist-bar-${b}`).style.width = `${pct}%`;
+      }
+
+      // 排序找出全場第 1 名與前 1% (前 10 名) 財富集中度
+      currentWealths.sort((a, b) => b.wealth - a.wealth);
+      const top1 = currentWealths[0];
+      let top1Heads = 0;
+      for (let k = 0; k < t; k++) {
+        top1Heads += state.flips[top1.idx][k];
+      }
+      document.getElementById('stat-top1-wealth').textContent = formatCurrency(top1.wealth);
+      document.getElementById('stat-top1-heads').textContent = `擲出 ${top1Heads} 次正面 / ${t - top1Heads} 次反面`;
+
+      let top10Sum = 0;
+      for (let k = 0; k < 10; k++) {
+        top10Sum += currentWealths[k].wealth;
+      }
+      const top1PctShare = totalEnsembleWealth > 0 ? ((top10Sum / totalEnsembleWealth) * 100).toFixed(1) : '1.0';
+      document.getElementById('stat-top1pct-share').textContent = `${top1PctShare}%`;
+
+      // 4. 更新 Chart.js 資產走勢對比圖
+      const labels = Array.from({ length: T + 1 }, (_, idx) => idx);
+      trajectoryChart.data.labels = labels;
+      trajectoryChart.options.scales.y.type = state.scaleType;
+
+      // 截取 0..t 的資料切片
+      const endSlice = t + 1;
+      trajectoryChart.data.datasets[0].data = sanitizeForScale(state.meanSeries.slice(0, endSlice), isLog);
+      trajectoryChart.data.datasets[1].data = sanitizeForScale(state.youSeries.slice(0, endSlice), isLog);
+      trajectoryChart.data.datasets[2].data = sanitizeForScale(state.medianSeries.slice(0, endSlice), isLog);
+      trajectoryChart.data.datasets[3].data = sanitizeForScale(state.theoEvSeries.slice(0, endSlice), isLog);
+      trajectoryChart.data.datasets[4].data = sanitizeForScale(state.theoGeoSeries.slice(0, endSlice), isLog);
+
+      for (let i = 0; i < SPAGHETTI_COUNT; i++) {
+        trajectoryChart.data.datasets[5 + i].data = sanitizeForScale(state.spaghettiSeries[i].slice(0, endSlice), isLog);
+      }
+
+      trajectoryChart.update('none');
+    }
+
+    /**
+     * 播放控制邏輯
+     */
+    function stopAutoPlay() {
+      state.isPlaying = false;
+      if (state.playTimer) {
+        clearInterval(state.playTimer);
+        state.playTimer = null;
+      }
+      document.getElementById('icon-play').classList.remove('hidden');
+      document.getElementById('icon-pause').classList.add('hidden');
+      document.getElementById('btn-play-text').textContent = '自動播放';
+    }
+
+    function startAutoPlay() {
+      if (state.currentStep >= state.totalRounds) {
+        state.currentStep = 0;
+      }
+      state.isPlaying = true;
+      document.getElementById('icon-play').classList.add('hidden');
+      document.getElementById('icon-pause').classList.remove('hidden');
+      document.getElementById('btn-play-text').textContent = '暫停播放';
+
+      state.playTimer = setInterval(() => {
+        if (state.currentStep < state.totalRounds) {
+          state.currentStep++;
+          renderAll();
+        } else {
+          stopAutoPlay();
+        }
+      }, state.playSpeedMs);
+    }
+
+    /**
+     * 綁定所有互動事件監聽器
+     */
+    function bindEventListeners() {
+      // 單步投擲按鈕
+      document.getElementById('btn-step').addEventListener('click', () => {
+        stopAutoPlay();
+        if (state.currentStep >= state.totalRounds) {
+          // 若已跑完，點擊單步演示自動從第 1 次開始，方便教師在課堂重新演示
+          state.currentStep = 1;
+        } else {
+          state.currentStep++;
+        }
+        renderAll();
+      });
+
+      // 自動播放 / 暫停按鈕
+      document.getElementById('btn-play').addEventListener('click', () => {
+        if (state.isPlaying) {
+          stopAutoPlay();
+        } else {
+          startAutoPlay();
+        }
+      });
+
+      // 播放速度切換
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.speed-btn').forEach(b => {
+            b.className = 'speed-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+          });
+          btn.className = 'speed-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-white text-blue-700 shadow-xs transition cursor-pointer';
+          state.playSpeedMs = parseInt(btn.dataset.speed, 10);
+          if (state.isPlaying) {
+            stopAutoPlay();
+            startAutoPlay();
+          }
+        });
+      });
+
+      // 一鍵跑完所有回合
+      document.getElementById('btn-run-all').addEventListener('click', () => {
+        stopAutoPlay();
+        state.currentStep = state.totalRounds;
+        renderAll();
+      });
+
+      // 重新抽樣（換一組新硬幣）
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        stopAutoPlay();
+        generateNewCoinFlips();
+        recomputeSimulationData();
+        state.currentStep = 0;
+        renderAll();
+      });
+
+      // 參數面板折疊切換
+      document.getElementById('btn-toggle-params').addEventListener('click', () => {
+        const panel = document.getElementById('params-panel');
+        const chevron = document.getElementById('icon-params-chevron');
+        panel.classList.toggle('hidden');
+        chevron.classList.toggle('-rotate-90');
+      });
+
+      // 滑桿同步與重新計算
+      const sliderRounds = document.getElementById('slider-rounds');
+      const sliderWin = document.getElementById('slider-win');
+      const sliderLoss = document.getElementById('slider-loss');
+      const sliderFraction = document.getElementById('slider-fraction');
+
+      function syncSlidersUI() {
+        document.getElementById('val-rounds').textContent = `${state.totalRounds} 次`;
+        document.getElementById('val-win').textContent = `+${state.winPct}%`;
+        document.getElementById('val-loss').textContent = `-${state.lossPct}%`;
+        document.getElementById('val-fraction').textContent =
+          state.betFraction === 100 ? '100% (全押)' :
+          state.betFraction === 25 ? '25% (凱利最佳)' : `${state.betFraction}%`;
+      }
+
+      sliderRounds.addEventListener('input', (e) => {
+        stopAutoPlay();
+        const prevAtEnd = state.currentStep === state.totalRounds;
+        state.totalRounds = parseInt(e.target.value, 10);
+        if (prevAtEnd || state.currentStep > state.totalRounds) {
+          state.currentStep = state.totalRounds;
+        }
+        syncSlidersUI();
+        recomputeSimulationData();
+        renderAll();
+      });
+
+      sliderWin.addEventListener('input', (e) => {
+        stopAutoPlay();
+        state.winPct = parseInt(e.target.value, 10);
+        syncSlidersUI();
+        recomputeSimulationData();
+        renderAll();
+      });
+
+      sliderLoss.addEventListener('input', (e) => {
+        stopAutoPlay();
+        state.lossPct = parseInt(e.target.value, 10);
+        syncSlidersUI();
+        recomputeSimulationData();
+        renderAll();
+      });
+
+      sliderFraction.addEventListener('input', (e) => {
+        stopAutoPlay();
+        state.betFraction = parseInt(e.target.value, 10);
+        syncSlidersUI();
+        recomputeSimulationData();
+        renderAll();
+      });
+
+      // 恢復經典設定按鈕
+      function applyClassicPreset() {
+        stopAutoPlay();
+        state.winPct = 50;
+        state.lossPct = 40;
+        state.betFraction = 100;
+        sliderWin.value = 50;
+        sliderLoss.value = 40;
+        sliderFraction.value = 100;
+        syncSlidersUI();
+        recomputeSimulationData();
+        renderAll();
+      }
+
+      // 套用 25% 凱利比例按鈕
+      function applyKellyPreset(scrollToTop = false) {
+        stopAutoPlay();
+        state.winPct = 50;
+        state.lossPct = 40;
+        state.betFraction = 25;
+        sliderWin.value = 50;
+        sliderLoss.value = 40;
+        sliderFraction.value = 25;
+        if (state.currentStep === 0) {
+          state.currentStep = state.totalRounds;
+        }
+        syncSlidersUI();
+        recomputeSimulationData();
+        renderAll();
+        if (scrollToTop) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }
+
+      document.getElementById('btn-preset-classic').addEventListener('click', applyClassicPreset);
+      document.getElementById('btn-preset-kelly').addEventListener('click', () => applyKellyPreset(false));
+      document.getElementById('btn-exp-kelly').addEventListener('click', () => applyKellyPreset(true));
+      document.getElementById('btn-exp-allin').addEventListener('click', () => {
+        applyClassicPreset();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+
+      // 線性座標 vs 對數座標切換
+      const btnLinear = document.getElementById('btn-scale-linear');
+      const btnLog = document.getElementById('btn-scale-log');
+      const scaleHint = document.getElementById('chart-scale-hint');
+
+      btnLinear.addEventListener('click', () => {
+        state.scaleType = 'linear';
+        btnLinear.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-blue-600 text-white shadow-xs transition cursor-pointer';
+        btnLog.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        scaleHint.innerHTML = '目前為<strong class="text-slate-800">線性座標（Linear Scale）</strong>：直觀感受系綜平均指數暴衝、多數個人貼地歸零的震撼視覺反差。';
+        renderAll();
+      });
+
+      btnLog.addEventListener('click', () => {
+        state.scaleType = 'logarithmic';
+        btnLog.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-blue-600 text-white shadow-xs transition cursor-pointer';
+        btnLinear.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+        scaleHint.innerHTML = '目前為<strong class="text-slate-800">對數座標（Log Scale）</strong>：直線斜率即為複利成長率，清楚對比一正一負的命運分岔。';
+        renderAll();
+      });
+
+      // 圖例顯示/隱藏開關
+      document.getElementById('toggle-mean').addEventListener('change', (e) => {
+        trajectoryChart.setDatasetVisibility(0, e.target.checked);
+        trajectoryChart.update('none');
+      });
+      document.getElementById('toggle-you').addEventListener('change', (e) => {
+        trajectoryChart.setDatasetVisibility(1, e.target.checked);
+        trajectoryChart.update('none');
+      });
+      document.getElementById('toggle-median').addEventListener('change', (e) => {
+        trajectoryChart.setDatasetVisibility(2, e.target.checked);
+        trajectoryChart.update('none');
+      });
+      document.getElementById('toggle-theory').addEventListener('change', (e) => {
+        trajectoryChart.setDatasetVisibility(3, e.target.checked);
+        trajectoryChart.setDatasetVisibility(4, e.target.checked);
+        trajectoryChart.update('none');
+      });
+      document.getElementById('toggle-spaghetti').addEventListener('change', (e) => {
+        for (let i = 0; i < SPAGHETTI_COUNT; i++) {
+          trajectoryChart.setDatasetVisibility(5 + i, e.target.checked);
+        }
+        trajectoryChart.update('none');
+      });
+
+      // 底部教學面板分頁籤切換
+      document.querySelectorAll('.edu-tab').forEach(tabBtn => {
+        tabBtn.addEventListener('click', () => {
+          document.querySelectorAll('.edu-tab').forEach(t => {
+            t.className = 'edu-tab px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer';
+          });
+          tabBtn.className = 'edu-tab px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-black bg-white text-blue-700 border-t border-x border-slate-200 -mb-px transition cursor-pointer';
+
+          const targetId = tabBtn.dataset.tab;
+          document.querySelectorAll('.edu-pane').forEach(pane => {
+            pane.classList.toggle('hidden', pane.id !== targetId);
+          });
+
+          // 確保面板展開
+          document.getElementById('edu-content-wrapper').classList.remove('hidden');
+          document.getElementById('btn-toggle-edu').textContent = '收合教學面板 ▲';
+        });
+      });
+
+      // 收合/展開底部教學面板
+      document.getElementById('btn-toggle-edu').addEventListener('click', (e) => {
+        const wrapper = document.getElementById('edu-content-wrapper');
+        const isHidden = wrapper.classList.toggle('hidden');
+        e.target.textContent = isHidden ? '展開教學面板 ▼' : '收合教學面板 ▲';
+      });
+    }
+
+    // 視窗載入完成後啟動模擬器
+    window.addEventListener('DOMContentLoaded', () => {
+      generateNewCoinFlips();
+      recomputeSimulationData();
+      initTrajectoryChart();
+      bindEventListeners();
+      renderAll();
+    });
+  </script>
+</body>
+</html>
